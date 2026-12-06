@@ -1,0 +1,8 @@
+{
+  "package": "com.instagram.android",
+  "pagerViewIds": [
+    "com.instagram.android:id/clips_viewer_view_pager",
+    "com.instagram.android:id/clips_viewer_pager",
+    "com.instagram.android:id/clips_video_container"
+  ]
+}
