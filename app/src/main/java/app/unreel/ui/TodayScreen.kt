@@ -42,6 +42,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
+import app.unreel.BuildConfig
 import app.unreel.data.Day
 import app.unreel.data.ReelDao
 import app.unreel.detect.ReelCounterService
@@ -107,7 +108,7 @@ fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenInspector: () -> Unit)
 
             History(today, history.associate { it.day to it.count })
 
-            Pressable(onClick = onOpenInspector, modifier = Modifier.align(Alignment.CenterHorizontally)) {
+            if (BuildConfig.DEBUG) Pressable(onClick = onOpenInspector, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Text(
                     "Detection inspector",
                     Modifier.padding(horizontal = 16.dp, vertical = 10.dp),

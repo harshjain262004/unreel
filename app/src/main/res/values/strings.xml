@@ -1,4 +1,3 @@
 <resources>
-    <string name="app_name">Unreel</string>
     <string name="accessibility_description">Counts the reels you watch in Instagram and stops Unreel from being removed on impulse. Everything stays on this phone: Unreel has no internet access.</string>
 </resources>
