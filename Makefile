@@ -1,4 +1,4 @@
-.PHONY: install build test run uninstall logs clean
+.PHONY: install build test run uninstall logs inspector-log clean
 
 install:
 	./gradlew installDebug
@@ -17,6 +17,9 @@ uninstall:
 
 logs:
 	adb logcat --pid=$$(adb shell pidof -s app.unreel)
+
+inspector-log:
+	adb exec-out run-as app.unreel cat files/inspector.log
 
 clean:
 	./gradlew clean

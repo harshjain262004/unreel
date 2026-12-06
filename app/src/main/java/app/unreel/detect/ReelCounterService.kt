@@ -35,12 +35,14 @@ class ReelCounterService : AccessibilityService() {
     private var lastBackAt = 0L
     private var lastGuardCheckAt = 0L
     private var reelCheck: Job? = null
+    private var lastFeedInspectAt = 0L
     private lateinit var overlays: ReelOverlays
     private var launcherPackage: String? = null
 
     override fun onServiceConnected() {
         rules = DetectionRules.loadAll(assets)
         overlays = ReelOverlays(this)
+        Inspector.logFile = java.io.File(filesDir, "inspector.log")
         launcherPackage = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
             ?.activityInfo?.packageName
         refreshBudget()
@@ -94,6 +96,44 @@ class ReelCounterService : AccessibilityService() {
         }
 
         Inspector.record(entryFor(event, viewId, parentViewId, counted))
+        if (!isPager && source != null) inspectFeed(source)
+    }
+
+    private fun inspectFeed(list: AccessibilityNodeInfo) {
+        if (!Inspector.enabled.value) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastFeedInspectAt < FEED_INSPECT_THROTTLE_MS) return
+        lastFeedInspectAt = now
+
+        val screen = Rect().also { rootInActiveWindow?.getBoundsInScreen(it) }
+        if (screen.isEmpty) return
+        val posts = (0 until list.childCount).mapNotNull { i ->
+            val child = list.getChild(i) ?: return@mapNotNull null
+            val bounds = Rect().also(child::getBoundsInScreen)
+            val visible = Rect(bounds).takeIf { it.intersect(screen) }?.height() ?: 0
+            val ids = sortedSetOf<String>()
+            var reelLabel = false
+            findNode(child, maxNodes = FEED_NODES_PER_POST) { node ->
+                node.viewIdResourceName?.substringAfter(":id/")?.let(ids::add)
+                val label = "${node.contentDescription ?: ""} ${node.text ?: ""}"
+                if (label.contains("reel", ignoreCase = true)) reelLabel = true
+                false
+            }
+            "#$i ${visible * 100 / screen.height()}% reelLabel=$reelLabel ids=[${ids.joinToString(",")}]"
+        }
+        Inspector.record(
+            InspectorEntry(
+                timestamp = System.currentTimeMillis(),
+                type = "FEED",
+                className = list.className?.toString(),
+                viewId = list.viewIdResourceName,
+                parentViewId = posts.joinToString(" | "),
+                fromIndex = -1,
+                toIndex = -1,
+                itemCount = list.childCount,
+                counted = false,
+            )
+        )
     }
 
     private fun isGuarded(pkg: String) =
@@ -195,10 +235,14 @@ class ReelCounterService : AccessibilityService() {
         return ids.joinToString(", ").ifEmpty { null }
     }
 
-    private fun findNode(root: AccessibilityNodeInfo, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+    private fun findNode(
+        root: AccessibilityNodeInfo,
+        maxNodes: Int = MAX_GUARD_NODES,
+        match: (AccessibilityNodeInfo) -> Boolean,
+    ): AccessibilityNodeInfo? {
         val queue = ArrayDeque(listOf(root))
         var visited = 0
-        while (queue.isNotEmpty() && visited < MAX_GUARD_NODES) {
+        while (queue.isNotEmpty() && visited < maxNodes) {
             val node = queue.removeFirst()
             visited++
             if (match(node)) return node
@@ -261,6 +305,8 @@ class ReelCounterService : AccessibilityService() {
     private companion object {
         const val BACK_THROTTLE_MS = 1_500L
         const val REEL_CHECK_DELAY_MS = 150L
+        const val FEED_INSPECT_THROTTLE_MS = 1_000L
+        const val FEED_NODES_PER_POST = 80
         val INSPECT_ID_HINTS = listOf("clips", "reel", "tab", "viewer", "pager")
         const val GUARD_THROTTLE_MS = 400L
         const val HOME_SETTLE_MS = 500L
