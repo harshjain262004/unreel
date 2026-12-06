@@ -23,6 +23,7 @@ data class ScheduleDay(
 
 object Plan {
     const val BASELINE_DAYS = 3
+    private const val WARM_UP_DAYS = 1
     const val REELS_OFF_DAY = 30
     private const val LAST_TAPER_BUDGET = 3.0
 
@@ -39,7 +40,7 @@ object Plan {
         val elapsed = (today - startDay).toInt() + 1
         if (elapsed <= BASELINE_DAYS) return PlanStatus(elapsed.coerceAtLeast(1), null, null, 0)
 
-        val baseline = (0 until BASELINE_DAYS).sumOf { counts[startDay + it] ?: 0 } / BASELINE_DAYS
+        val baseline = baselineOf(startDay, counts)
         var planDay = BASELINE_DAYS + 1
         var held = 0
         for (day in startDay + BASELINE_DAYS until today) {
@@ -47,6 +48,10 @@ object Plan {
         }
         return PlanStatus(planDay, baseline, budgetFor(planDay, baseline), held)
     }
+
+    // The install day is partial, so only the full baseline days after it set the average.
+    private fun baselineOf(startDay: Long, counts: Map<Long, Int>): Int =
+        (WARM_UP_DAYS until BASELINE_DAYS).sumOf { counts[startDay + it] ?: 0 } / (BASELINE_DAYS - WARM_UP_DAYS)
 
     // Past days use real counts and holds; days after today assume the budget is kept.
     fun schedule(startDay: Long, today: Long, counts: Map<Long, Int>): List<ScheduleDay> {
@@ -56,7 +61,7 @@ object Plan {
         }.toMutableList()
         if (today < startDay + BASELINE_DAYS) return days
 
-        val baseline = (0 until BASELINE_DAYS).sumOf { counts[startDay + it] ?: 0 } / BASELINE_DAYS
+        val baseline = baselineOf(startDay, counts)
         var planDay = BASELINE_DAYS + 1
         var day = startDay + BASELINE_DAYS
         while (planDay <= REELS_OFF_DAY) {

@@ -40,7 +40,7 @@ private val dateFormat = DateTimeFormatter.ofPattern("EEE d MMM", Locale.getDefa
 
 private val rules = listOf(
     "Days run 4 AM to 4 AM, so late-night scrolling counts toward the day it started.",
-    "The first ${Plan.BASELINE_DAYS} days only count, so your budget starts from your real usage.",
+    "The first ${Plan.BASELINE_DAYS} days only count. Day 1 is a warm-up; your budget starts from your average over days 2 and 3.",
     "From day ${Plan.BASELINE_DAYS + 1} the budget shrinks a little every day and reaches zero on day ${Plan.REELS_OFF_DAY}.",
     "Going over budget holds the schedule: tomorrow keeps today's budget. Progress is never reset.",
     "A reel in your feed counts after about 2 seconds on screen.",

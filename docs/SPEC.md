@@ -21,7 +21,7 @@ An open-source Android app that tapers short-video and feed usage down to zero r
 
 | Phase | Days | Behavior |
 |---|---|---|
-| Baseline | 1-3 | Count only, no limits. Compute average reels/day and minutes/day per app. |
+| Baseline | 1-3 | Count only, no limits. Day 1 (the install day) is a partial warm-up; the baseline is the average of days 2 and 3. |
 | Reel taper | 4-30 | Daily short-video budget follows the taper curve. When it hits zero for the day, short video is blocked until reset. DMs keep working. |
 | Reels off | 30+ | Short-video surfaces blocked permanently. Reels shared in DMs get an allowance of 5/day. |
 | Time taper | 30-40 | Instagram and Reddit time budgets taper linearly from baseline to 10 min/day each. |

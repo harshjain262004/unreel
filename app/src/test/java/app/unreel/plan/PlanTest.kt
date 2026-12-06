@@ -83,4 +83,10 @@ class PlanTest {
         assertEquals(days[3].budget, days[4].budget)
         assertEquals(Plan.REELS_OFF_DAY + 1, days.size)
     }
+
+    @Test
+    fun partialInstallDayIsLeftOutOfBaseline() {
+        val counts = mapOf(start to 12, start + 1 to 200, start + 2 to 180)
+        assertEquals(190, Plan.status(start, start + 3, counts).baseline)
+    }
 }
