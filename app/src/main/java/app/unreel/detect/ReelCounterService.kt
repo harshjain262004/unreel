@@ -152,7 +152,12 @@ class ReelCounterService : AccessibilityService() {
             return
         }
 
-        val viewerOpen = appRules.pagerViewIds.any { root.findAccessibilityNodeInfosByViewId(it).isNotEmpty() }
+        val screen = Rect().also(root::getBoundsInScreen)
+        val viewerOpen = appRules.pagerViewIds.any { id ->
+            root.findAccessibilityNodeInfosByViewId(id).any { node ->
+                node.isVisibleToUser && Viewer.isFullScreen(Rect().also(node::getBoundsInScreen), screen)
+            }
+        }
         if (viewerOpen) {
             val now = SystemClock.elapsedRealtime()
             if (now - lastBackAt > BACK_THROTTLE_MS) {
