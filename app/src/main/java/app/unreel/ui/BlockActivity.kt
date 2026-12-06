@@ -31,29 +31,15 @@ class BlockActivity : ComponentActivity() {
     }
 
     private fun render(intent: Intent) {
-        val used = intent.getIntExtra(EXTRA_USED, 0)
-        val limit = intent.getIntExtra(EXTRA_LIMIT, 0)
-        val protected = intent.getStringExtra(EXTRA_MODE) == MODE_PROTECTED
-        val reelsOff = limit == 0
-        val title = when {
-            protected -> "Unreel is protected."
-            reelsOff -> "Reels are off."
-            else -> "That's today's reels."
-        }
-        val body = when {
-            protected -> "It can only be removed from a computer, with make uninstall or adb."
-            reelsOff -> "You made it through the taper. DMs and the rest of Instagram still work."
-            else -> "You watched $used of $limit. Your budget resets at 4\u00A0AM, and DMs still work."
-        }
         setContent {
             UnreelTheme {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     Column(Modifier.fillMaxSize().safeDrawingPadding().padding(28.dp)) {
                         Spacer(Modifier.weight(1f))
-                        Text(title, style = MaterialTheme.typography.headlineMedium)
+                        Text("Unreel is protected.", style = MaterialTheme.typography.headlineMedium)
                         Spacer(Modifier.height(12.dp))
                         Text(
-                            body,
+                            "It can only be removed from a computer, with make uninstall or adb.",
                             style = MaterialTheme.typography.bodyLarge,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                         )
@@ -65,12 +51,5 @@ class BlockActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    companion object {
-        const val EXTRA_MODE = "mode"
-        const val MODE_PROTECTED = "protected"
-        const val EXTRA_USED = "used"
-        const val EXTRA_LIMIT = "limit"
     }
 }

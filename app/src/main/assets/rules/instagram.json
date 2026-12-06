@@ -4,5 +4,11 @@
     "com.instagram.android:id/clips_viewer_view_pager",
     "com.instagram.android:id/clips_viewer_pager",
     "com.instagram.android:id/clips_video_container"
+  ],
+  "reelsTabViewIds": [
+    "com.instagram.android:id/clips_tab"
+  ],
+  "reelsTabDescriptions": [
+    "Reels"
   ]
 }

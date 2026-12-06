@@ -2,6 +2,7 @@ package app.unreel.detect
 
 import android.accessibilityservice.AccessibilityService
 import android.content.Intent
+import android.graphics.Rect
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
@@ -14,6 +15,7 @@ import app.unreel.ui.BlockActivity
 import app.unreel.usage.UsageTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -30,12 +32,15 @@ class ReelCounterService : AccessibilityService() {
     private var budgetDay = -1L
     private var used = 0
     private var limit: Int? = null
-    private var lastBlockAt = 0L
+    private var lastBackAt = 0L
     private var lastGuardCheckAt = 0L
+    private var reelCheck: Job? = null
+    private lateinit var overlays: ReelOverlays
     private var launcherPackage: String? = null
 
     override fun onServiceConnected() {
         rules = DetectionRules.loadAll(assets)
+        overlays = ReelOverlays(this)
         launcherPackage = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
             ?.activityInfo?.packageName
         refreshBudget()
@@ -50,6 +55,9 @@ class ReelCounterService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
+        if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED || (pkg in rules && isOverBudget())) {
+            scheduleReelCheck()
+        }
         if (isGuarded(pkg)) {
             guard(event)
             return
@@ -60,10 +68,8 @@ class ReelCounterService : AccessibilityService() {
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 seenPositions.clear()
-                Inspector.record(entryFor(event, null, null, counted = false))
+                Inspector.record(entryFor(event, inspectableIds(), null, counted = false))
             }
-            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
-                if (isOverBudget() && isPager(event, appRules)) block()
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> onScrolled(event, pkg, appRules)
         }
     }
@@ -81,23 +87,13 @@ class ReelCounterService : AccessibilityService() {
             seenPositions.isEmpty() -> event.fromIndex
             else -> null
         }
-        val isNew = position != null && position !in seenPositions
-        val counted = isNew && !isOverBudget()
-        when {
-            counted -> {
-                seenPositions.add(position!!)
-                saveView(pkg)
-            }
-            isPager && isOverBudget() -> block()
+        val counted = position != null && position !in seenPositions && !isOverBudget()
+        if (counted) {
+            seenPositions.add(position!!)
+            saveView(pkg)
         }
 
         Inspector.record(entryFor(event, viewId, parentViewId, counted))
-    }
-
-    private fun isPager(event: AccessibilityEvent, appRules: DetectionRules): Boolean {
-        val source = event.source ?: return false
-        return source.viewIdResourceName in appRules.pagerViewIds ||
-            source.parent?.viewIdResourceName in appRules.pagerViewIds
     }
 
     private fun isGuarded(pkg: String) =
@@ -113,7 +109,6 @@ class ReelCounterService : AccessibilityService() {
 
         val root = rootInActiveWindow ?: return
         if (ScreenGuard.classify(visibleTexts(root)) == null) return
-        lastBlockAt = now
         performGlobalAction(GLOBAL_ACTION_HOME)
         // The home transition would cover the notice if it opened immediately.
         scope.launch {
@@ -121,7 +116,6 @@ class ReelCounterService : AccessibilityService() {
             startActivity(
                 Intent(this@ReelCounterService, BlockActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    .putExtra(BlockActivity.EXTRA_MODE, BlockActivity.MODE_PROTECTED)
             )
         }
     }
@@ -142,18 +136,70 @@ class ReelCounterService : AccessibilityService() {
 
     private fun isOverBudget() = Inspector.forceBlock.value || limit?.let { used >= it } == true
 
-    private fun block() {
-        val now = SystemClock.elapsedRealtime()
-        if (now - lastBlockAt < BLOCK_THROTTLE_MS) return
-        lastBlockAt = now
-        seenPositions.clear()
-        performGlobalAction(GLOBAL_ACTION_BACK)
-        startActivity(
-            Intent(this, BlockActivity::class.java)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                .putExtra(BlockActivity.EXTRA_USED, used)
-                .putExtra(BlockActivity.EXTRA_LIMIT, limit ?: used)
-        )
+    private fun scheduleReelCheck() {
+        if (reelCheck?.isActive == true) return
+        reelCheck = scope.launch {
+            delay(REEL_CHECK_DELAY_MS)
+            checkReels()
+        }
+    }
+
+    private fun checkReels() {
+        val root = rootInActiveWindow
+        val appRules = root?.packageName?.toString()?.let(rules::get)
+        if (appRules == null || !isOverBudget()) {
+            overlays.uncoverTab()
+            return
+        }
+
+        val viewerOpen = appRules.pagerViewIds.any { root.findAccessibilityNodeInfosByViewId(it).isNotEmpty() }
+        if (viewerOpen) {
+            val now = SystemClock.elapsedRealtime()
+            if (now - lastBackAt > BACK_THROTTLE_MS) {
+                lastBackAt = now
+                seenPositions.clear()
+                performGlobalAction(GLOBAL_ACTION_BACK)
+            }
+            overlays.showBlock(used, limit ?: used, onDismiss = overlays::hideBlock)
+        }
+
+        val tab = reelsTabBounds(root, appRules)
+        if (tab != null) overlays.coverTab(tab) else overlays.uncoverTab()
+    }
+
+    private fun reelsTabBounds(root: AccessibilityNodeInfo, appRules: DetectionRules): Rect? {
+        val byId = appRules.reelsTabViewIds.firstNotNullOfOrNull { id ->
+            root.findAccessibilityNodeInfosByViewId(id).firstOrNull { it.isVisibleToUser }
+        }
+        val node = byId ?: findNode(root) { node ->
+            node.isVisibleToUser && node.contentDescription?.toString() in appRules.reelsTabDescriptions
+        }
+        return node?.let { Rect().also(it::getBoundsInScreen) }?.takeIf { !it.isEmpty }
+    }
+
+    private fun inspectableIds(): String? {
+        if (!Inspector.enabled.value) return null
+        val root = rootInActiveWindow ?: return null
+        val ids = sortedSetOf<String>()
+        findNode(root) { node ->
+            node.viewIdResourceName?.substringAfter(":id/")
+                ?.takeIf { id -> INSPECT_ID_HINTS.any { it in id } }
+                ?.let(ids::add)
+            false
+        }
+        return ids.joinToString(", ").ifEmpty { null }
+    }
+
+    private fun findNode(root: AccessibilityNodeInfo, match: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        val queue = ArrayDeque(listOf(root))
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_GUARD_NODES) {
+            val node = queue.removeFirst()
+            visited++
+            if (match(node)) return node
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+        }
+        return null
     }
 
     private fun refreshBudget() {
@@ -202,12 +248,15 @@ class ReelCounterService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     override fun onDestroy() {
+        if (::overlays.isInitialized) overlays.hideAll()
         scope.cancel()
         super.onDestroy()
     }
 
     private companion object {
-        const val BLOCK_THROTTLE_MS = 1_500L
+        const val BACK_THROTTLE_MS = 1_500L
+        const val REEL_CHECK_DELAY_MS = 150L
+        val INSPECT_ID_HINTS = listOf("clips", "reel", "tab", "viewer", "pager")
         const val GUARD_THROTTLE_MS = 400L
         const val HOME_SETTLE_MS = 500L
         const val MAX_GUARD_NODES = 500
