@@ -8,7 +8,7 @@ See [docs/SPEC.md](docs/SPEC.md) for the product plan.
 
 - Instagram reel counter, per-app screen time and a 14-day history.
 - 3-day baseline, then a daily reel budget that tapers to zero by day 30. Reels are blocked once the budget is used.
-- Protection: Unreel's app info, Accessibility page and uninstall dialogs are blocked. Removal unlocks 24 hours after you request it in the app. `make uninstall` from a computer always works.
+- Protection: Unreel's app info, Accessibility page and uninstall dialogs are blocked. The only way to remove it is from a computer with `make uninstall`.
 
 ## Build and install
 

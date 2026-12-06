@@ -23,7 +23,7 @@ class MainActivity : ComponentActivity() {
                     BackHandler { showInspector = false }
                     InspectorScreen(onBack = { showInspector = false })
                 } else {
-                    TodayScreen(dao = app.db.reels(), plan = app.plan, protection = app.protection, onOpenInspector = { showInspector = true })
+                    TodayScreen(dao = app.db.reels(), plan = app.plan, onOpenInspector = { showInspector = true })
                 }
             }
         }

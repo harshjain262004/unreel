@@ -29,7 +29,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -49,7 +48,6 @@ import app.unreel.detect.ReelCounterService
 import app.unreel.plan.Plan
 import app.unreel.plan.PlanRepository
 import app.unreel.plan.PlanStatus
-import app.unreel.protect.Protection
 import app.unreel.usage.UsageTime
 import kotlinx.coroutines.delay
 import java.time.LocalDate
@@ -62,7 +60,7 @@ private const val USAGE_REFRESH_MS = 30_000L
 private const val FILL_MS = 700
 
 @Composable
-fun TodayScreen(dao: ReelDao, plan: PlanRepository, protection: Protection, onOpenInspector: () -> Unit) {
+fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenInspector: () -> Unit) {
     val context = LocalContext.current
     var resumeTick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -108,8 +106,6 @@ fun TodayScreen(dao: ReelDao, plan: PlanRepository, protection: Protection, onOp
             if (usageOn) TimeToday(usage)
 
             History(today, history.associate { it.day to it.count })
-
-            ProtectionSection(protection)
 
             Pressable(onClick = onOpenInspector, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Text(
@@ -285,39 +281,6 @@ private fun History(today: Long, counts: Map<Long, Int>) {
                         )
                     }
                 }
-            }
-        }
-    }
-}
-
-@Composable
-private fun ProtectionSection(protection: Protection) {
-    val state by protection.state.collectAsState()
-    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(state) {
-        while (true) {
-            now = System.currentTimeMillis()
-            delay(USAGE_REFRESH_MS)
-        }
-    }
-
-    val (title, body) = when {
-        state.isUnlocked(now) -> "Protection is off" to "You can uninstall Unreel from Settings now."
-        state.removalRequestedAt != null ->
-            "Removal unlocks in ${formatDuration(state.remainingMillis(now))}" to "Changed your mind? Cancel any time."
-        else -> "Protection is on" to "Unreel can't be removed from this phone on impulse. Removal unlocks 24 hours after you ask."
-    }
-
-    Section("Protection") {
-        Panel {
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            when {
-                state.isUnlocked(now) -> PrimaryButton("Turn protection back on", onClick = protection::cancelRemoval)
-                state.removalRequestedAt != null -> PrimaryButton("Cancel request", onClick = protection::cancelRemoval)
-                else -> SecondaryButton("Request removal", onClick = { protection.requestRemoval() })
             }
         }
     }

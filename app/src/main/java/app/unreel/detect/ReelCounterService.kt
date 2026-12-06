@@ -107,7 +107,6 @@ class ReelCounterService : AccessibilityService() {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
         ) return
-        if (app.protection.state.value.isUnlocked(System.currentTimeMillis())) return
         val now = SystemClock.elapsedRealtime()
         if (now - lastGuardCheckAt < GUARD_THROTTLE_MS) return
         lastGuardCheckAt = now

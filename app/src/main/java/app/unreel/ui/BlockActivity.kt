@@ -41,7 +41,7 @@ class BlockActivity : ComponentActivity() {
             else -> "That's today's reels."
         }
         val body = when {
-            protected -> "Removing Unreel takes a 24\u00A0hour wait. Open Unreel and request removal, and it unlocks tomorrow."
+            protected -> "It can only be removed from a computer, with make uninstall or adb."
             reelsOff -> "You made it through the taper. DMs and the rest of Instagram still work."
             else -> "You watched $used of $limit. Your budget resets at 4\u00A0AM, and DMs still work."
         }
@@ -59,22 +59,12 @@ class BlockActivity : ComponentActivity() {
                         )
                         Spacer(Modifier.weight(1f))
                         Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                            if (protected) {
-                                PrimaryButton("Open Unreel", onClick = ::openApp)
-                                SecondaryButton("Close", onClick = ::finish)
-                            } else {
-                                PrimaryButton("Close", onClick = ::finish)
-                            }
+                            PrimaryButton("Close", onClick = ::finish)
                         }
                     }
                 }
             }
         }
-    }
-
-    private fun openApp() {
-        startActivity(Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-        finish()
     }
 
     companion object {

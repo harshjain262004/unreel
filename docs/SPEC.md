@@ -67,10 +67,10 @@ Example with a baseline of 200: day 4 = 170, day 10 = 65, day 20 = 13, day 29 = 
 | Raising a budget or disabling a rule | Applied 24 hours after the request. Tightening is instant. |
 | Disabling the Accessibility service | The service detects its own Settings page and the app's info page and returns to home. |
 | Browser access | instagram.com, reddit.com and youtube.com/shorts blocked in common browsers via the Accessibility service. |
-| Uninstall | Possible but guarded by the Settings interception. Streak and history are lost. |
+| Uninstall | Blocked on the phone: app info, accessibility page and uninstall dialogs are intercepted. The only way out is a computer (`make uninstall` / `adb uninstall`). No in-app removal request. |
 | Early unlock | Optional NFC sticker pairing. Tapping the paired tag is the only way to unlock early. |
 
-Nothing in v1 can trap the user: `adb uninstall` always works.
+Nothing in v1 can trap the user: `adb uninstall` from a computer always works.
 
 ## Screens
 

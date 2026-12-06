@@ -1,9 +1,7 @@
 package app.unreel.protect
 
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ScreenGuardTest {
@@ -42,13 +40,5 @@ class ScreenGuardTest {
     @Test
     fun otherAppsUninstallIsNotProtected() {
         assertNull(ScreenGuard.classify(listOf("Instagram", "Do you want to uninstall this app?", "OK")))
-    }
-
-    @Test
-    fun removalUnlocksAfter24Hours() {
-        val state = ProtectionState(removalRequestedAt = 1_000L)
-        assertFalse(state.isUnlocked(1_000L + ProtectionState.UNLOCK_DELAY_MS - 1))
-        assertTrue(state.isUnlocked(1_000L + ProtectionState.UNLOCK_DELAY_MS))
-        assertFalse(ProtectionState(null).isUnlocked(Long.MAX_VALUE))
     }
 }
