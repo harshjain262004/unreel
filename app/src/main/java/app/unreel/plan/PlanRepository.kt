@@ -30,6 +30,12 @@ class PlanRepository(context: Context, private val dao: ReelDao) {
             dao.dailyCounts(start).map { counts -> Plan.status(start, today, counts.associate { it.day to it.count }) }
         }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
+    fun scheduleFlow(today: Long): Flow<List<ScheduleDay>> =
+        flow { emit(startDay()) }.flatMapLatest { start ->
+            dao.dailyCounts(start).map { counts -> Plan.schedule(start, today, counts.associate { it.day to it.count }) }
+        }
+
     private companion object {
         const val KEY_START_DAY = "start_day"
     }

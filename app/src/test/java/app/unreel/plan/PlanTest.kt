@@ -57,4 +57,30 @@ class PlanTest {
         assertTrue(status.reelsOff)
         assertEquals(0, status.budget)
     }
+
+    @Test
+    fun scheduleDuringBaselineListsOnlyBaselineDays() {
+        val days = Plan.schedule(start, start + 1, mapOf(start to 120))
+        assertEquals(listOf(1, 2, 3), days.map { it.planDay })
+        assertEquals(listOf(120, 0, null), days.map { it.count })
+        assertTrue(days.all { it.budget == null })
+    }
+
+    @Test
+    fun scheduleRunsToReelsOffDay() {
+        val days = Plan.schedule(start, start + 3, baselineOf(200))
+        assertEquals(Plan.REELS_OFF_DAY, days.size)
+        assertEquals(170, days[3].budget)
+        assertEquals(0, days.last().budget)
+        assertNull(days.last().count)
+    }
+
+    @Test
+    fun heldDayRepeatsTheSameBudget() {
+        val counts = baselineOf(200) + mapOf(start + 3 to 171)
+        val days = Plan.schedule(start, start + 4, counts)
+        assertTrue(days[3].held)
+        assertEquals(days[3].budget, days[4].budget)
+        assertEquals(Plan.REELS_OFF_DAY + 1, days.size)
+    }
 }

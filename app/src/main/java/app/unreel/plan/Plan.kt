@@ -13,6 +13,14 @@ data class PlanStatus(
     val reelsOff get() = planDay >= Plan.REELS_OFF_DAY
 }
 
+data class ScheduleDay(
+    val day: Long,
+    val planDay: Int,
+    val budget: Int?,
+    val count: Int?,
+    val held: Boolean,
+)
+
 object Plan {
     const val BASELINE_DAYS = 3
     const val REELS_OFF_DAY = 30
@@ -38,5 +46,27 @@ object Plan {
             if ((counts[day] ?: 0) > budgetFor(planDay, baseline)!!) held++ else planDay++
         }
         return PlanStatus(planDay, baseline, budgetFor(planDay, baseline), held)
+    }
+
+    // Past days use real counts and holds; days after today assume the budget is kept.
+    fun schedule(startDay: Long, today: Long, counts: Map<Long, Int>): List<ScheduleDay> {
+        val days = (0 until BASELINE_DAYS).map { i ->
+            val day = startDay + i
+            ScheduleDay(day, i + 1, null, if (day <= today) counts[day] ?: 0 else null, held = false)
+        }.toMutableList()
+        if (today < startDay + BASELINE_DAYS) return days
+
+        val baseline = (0 until BASELINE_DAYS).sumOf { counts[startDay + it] ?: 0 } / BASELINE_DAYS
+        var planDay = BASELINE_DAYS + 1
+        var day = startDay + BASELINE_DAYS
+        while (planDay <= REELS_OFF_DAY) {
+            val budget = budgetFor(planDay, baseline)!!
+            val count = if (day <= today) counts[day] ?: 0 else null
+            val held = day < today && count != null && count > budget
+            days += ScheduleDay(day, planDay, budget, count, held)
+            if (!held) planDay++
+            day++
+        }
+        return days
     }
 }

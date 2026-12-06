@@ -35,6 +35,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
@@ -61,7 +63,7 @@ private const val USAGE_REFRESH_MS = 30_000L
 private const val FILL_MS = 700
 
 @Composable
-fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenInspector: () -> Unit) {
+fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenGameplan: () -> Unit, onOpenInspector: () -> Unit) {
     val context = LocalContext.current
     var resumeTick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -72,6 +74,7 @@ fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenInspector: () -> Unit)
     val today = remember(resumeTick) { Day.today() }
     val reelsToday by remember(today) { dao.countFor(today) }.collectAsState(initial = 0)
     val status by remember(today) { plan.statusFlow(today) }.collectAsState(initial = null)
+    val schedule by remember(today) { plan.scheduleFlow(today) }.collectAsState(initial = emptyList())
     val history by remember(today) { dao.dailyCounts(today - HISTORY_DAYS + 1) }.collectAsState(initial = emptyList())
 
     val serviceOn = remember(resumeTick) { UsageTime.isServiceEnabled(context, ReelCounterService::class.java) }
@@ -102,11 +105,11 @@ fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenInspector: () -> Unit)
                 )
             }
 
-            status?.let { Hero(it, reelsToday, today) }
+            status?.let { Hero(it, reelsToday, today, onOpenGameplan) }
 
             if (usageOn) TimeToday(usage)
 
-            History(today, history.associate { it.day to it.count })
+            History(today, history.associate { it.day to it.count }, schedule.associate { it.day to it.budget })
 
             if (BuildConfig.DEBUG) Pressable(onClick = onOpenInspector, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Text(
@@ -133,15 +136,11 @@ private fun Header(today: Long) {
 }
 
 @Composable
-private fun Hero(status: PlanStatus, reelsToday: Int, today: Long) {
+private fun Hero(status: PlanStatus, reelsToday: Int, today: Long, onOpenGameplan: () -> Unit) {
     val budget = status.budget
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
-            val fraction = when {
-                budget == null -> 0f
-                budget == 0 -> 1f
-                else -> (reelsToday / budget.toFloat()).coerceIn(0f, 1f)
-            }
+            val fraction = budget?.let { budgetFraction(reelsToday, it).coerceAtMost(1f) } ?: 0f
             Ring(fraction, showProgress = budget != null)
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text("$reelsToday", style = MaterialTheme.typography.displayLarge)
@@ -174,6 +173,16 @@ private fun Hero(status: PlanStatus, reelsToday: Int, today: Long) {
                 }
             }
         }
+        Spacer(Modifier.height(12.dp))
+        Pressable(onClick = onOpenGameplan, modifier = Modifier.fillMaxWidth(), shape = RoundedCornerShape(16.dp)) {
+            Row(
+                Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surfaceContainer).padding(horizontal = 16.dp, vertical = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text("Gameplan", Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Text("›", style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
         if (status.heldDays > 0) {
             Spacer(Modifier.height(12.dp))
             Text(
@@ -189,9 +198,15 @@ private fun Hero(status: PlanStatus, reelsToday: Int, today: Long) {
 @Composable
 private fun Ring(fraction: Float, showProgress: Boolean) {
     val track = MaterialTheme.colorScheme.surfaceContainerHigh
-    val accent = MaterialTheme.colorScheme.primary
     val sweep by animateFloatAsState(fraction, tween(FILL_MS, easing = EaseOut), label = "ring")
+    val accent = budgetColor(sweep)
     Canvas(Modifier.fillMaxSize()) {
+        if (showProgress) {
+            drawCircle(
+                Brush.radialGradient(listOf(accent.copy(alpha = 0.22f), Color.Transparent)),
+                radius = size.minDimension * 0.62f,
+            )
+        }
         val stroke = Stroke(width = 14.dp.toPx(), cap = StrokeCap.Round)
         val inset = stroke.width / 2
         val arcSize = androidx.compose.ui.geometry.Size(size.width - stroke.width, size.height - stroke.width)
@@ -245,7 +260,7 @@ private fun TimeToday(usage: Map<String, Long>) {
 }
 
 @Composable
-private fun History(today: Long, counts: Map<Long, Int>) {
+private fun History(today: Long, counts: Map<Long, Int>, budgets: Map<Long, Int?>) {
     val days = (today - HISTORY_DAYS + 1..today).toList()
     val max = (counts.values.maxOrNull() ?: 0).coerceAtLeast(1)
     val past = counts.filterKeys { it < today }.values
@@ -268,10 +283,7 @@ private fun History(today: Long, counts: Map<Long, Int>) {
                                 Modifier.fillMaxWidth()
                                     .fillMaxHeight(fill.coerceAtLeast(0.02f))
                                     .clip(RoundedCornerShape(6.dp))
-                                    .background(
-                                        if (isToday) MaterialTheme.colorScheme.primary
-                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
-                                    ),
+                                    .background(barColor(count, budgets[day], isToday)),
                             )
                         }
                         Spacer(Modifier.height(8.dp))
@@ -285,6 +297,12 @@ private fun History(today: Long, counts: Map<Long, Int>) {
             }
         }
     }
+}
+
+@Composable
+private fun barColor(count: Int, budget: Int?, isToday: Boolean): Color = when {
+    budget == null -> MaterialTheme.colorScheme.onSurface.copy(alpha = if (isToday) 0.4f else 0.16f)
+    else -> budgetColor(budgetFraction(count, budget)).copy(alpha = if (isToday) 1f else 0.7f)
 }
 
 @Composable

@@ -8,6 +8,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.em
@@ -16,6 +17,22 @@ import androidx.compose.ui.unit.sp
 val EaseOut = CubicBezierEasing(0.23f, 1f, 0.32f, 1f)
 
 private val Accent = Color(0xFFFF5F3D)
+
+private val Calm = Color(0xFF30C46A)
+private val Warning = Color(0xFFFFB020)
+private val Breach = Color(0xFFFF453A)
+
+// Green while there is room, amber past half, red at the limit.
+fun budgetColor(fraction: Float): Color {
+    val f = fraction.coerceIn(0f, 1f)
+    return if (f < 0.5f) lerp(Calm, Warning, f / 0.5f) else lerp(Warning, Breach, (f - 0.5f) / 0.5f)
+}
+
+fun budgetFraction(count: Int, budget: Int): Float = when {
+    budget > 0 -> count / budget.toFloat()
+    count > 0 -> 1f
+    else -> 0f
+}
 
 private val DarkColors = darkColorScheme(
     primary = Accent,

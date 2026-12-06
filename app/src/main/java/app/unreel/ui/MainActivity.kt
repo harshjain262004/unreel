@@ -18,14 +18,21 @@ class MainActivity : ComponentActivity() {
         val app = application as UnreelApp
         setContent {
             UnreelTheme {
-                var showInspector by rememberSaveable { mutableStateOf(false) }
-                if (showInspector) {
-                    BackHandler { showInspector = false }
-                    InspectorScreen(onBack = { showInspector = false })
-                } else {
-                    TodayScreen(dao = app.db.reels(), plan = app.plan, onOpenInspector = { showInspector = true })
+                var screen by rememberSaveable { mutableStateOf(Screen.TODAY) }
+                if (screen != Screen.TODAY) BackHandler { screen = Screen.TODAY }
+                when (screen) {
+                    Screen.TODAY -> TodayScreen(
+                        dao = app.db.reels(),
+                        plan = app.plan,
+                        onOpenGameplan = { screen = Screen.GAMEPLAN },
+                        onOpenInspector = { screen = Screen.INSPECTOR },
+                    )
+                    Screen.GAMEPLAN -> GameplanScreen(dao = app.db.reels(), plan = app.plan, onBack = { screen = Screen.TODAY })
+                    Screen.INSPECTOR -> InspectorScreen(onBack = { screen = Screen.TODAY })
                 }
             }
         }
     }
 }
+
+private enum class Screen { TODAY, GAMEPLAN, INSPECTOR }
