@@ -1,0 +1,42 @@
+package app.unreel.plan
+
+import kotlin.math.pow
+import kotlin.math.roundToInt
+
+data class PlanStatus(
+    val planDay: Int,
+    val baseline: Int?,
+    val budget: Int?,
+    val heldDays: Int,
+) {
+    val isBaseline get() = budget == null
+    val reelsOff get() = planDay >= Plan.REELS_OFF_DAY
+}
+
+object Plan {
+    const val BASELINE_DAYS = 3
+    const val REELS_OFF_DAY = 30
+    private const val LAST_TAPER_BUDGET = 3.0
+
+    fun budgetFor(planDay: Int, baseline: Int): Int? {
+        if (planDay <= BASELINE_DAYS) return null
+        if (planDay >= REELS_OFF_DAY) return 0
+        val start = baseline.coerceAtLeast(1)
+        val ratio = (LAST_TAPER_BUDGET / start).pow(1.0 / (REELS_OFF_DAY - 1 - BASELINE_DAYS))
+        return (start * ratio.pow(planDay - BASELINE_DAYS)).roundToInt().coerceAtMost(start)
+    }
+
+    // A day over budget holds the schedule instead of advancing it, so progress is never lost.
+    fun status(startDay: Long, today: Long, counts: Map<Long, Int>): PlanStatus {
+        val elapsed = (today - startDay).toInt() + 1
+        if (elapsed <= BASELINE_DAYS) return PlanStatus(elapsed.coerceAtLeast(1), null, null, 0)
+
+        val baseline = (0 until BASELINE_DAYS).sumOf { counts[startDay + it] ?: 0 } / BASELINE_DAYS
+        var planDay = BASELINE_DAYS + 1
+        var held = 0
+        for (day in startDay + BASELINE_DAYS until today) {
+            if ((counts[day] ?: 0) > budgetFor(planDay, baseline)!!) held++ else planDay++
+        }
+        return PlanStatus(planDay, baseline, budgetFor(planDay, baseline), held)
+    }
+}

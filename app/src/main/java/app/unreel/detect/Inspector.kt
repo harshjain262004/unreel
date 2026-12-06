@@ -19,6 +19,7 @@ object Inspector {
     private const val MAX_ENTRIES = 200
 
     val enabled = MutableStateFlow(false)
+    val forceBlock = MutableStateFlow(false)
     val entries = MutableStateFlow<List<InspectorEntry>>(emptyList())
 
     fun record(entry: InspectorEntry) {

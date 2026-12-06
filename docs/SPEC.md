@@ -45,7 +45,7 @@ budget(day) = round(baseline * r^(day - 3)),  r = (3 / baseline)^(1 / 26)
 budget(30)  = 0
 ```
 
-Example with a baseline of 200: day 4 = 170, day 10 = 64, day 20 = 13, day 29 = 3, day 30 = 0.
+Example with a baseline of 200: day 4 = 170, day 10 = 65, day 20 = 13, day 29 = 3, day 30 = 0.
 
 **Over-budget hold:** if the budget was exceeded or a block was bypassed on a day, the next day keeps the same budget instead of dropping. The whole schedule shifts by one day. Progress is never reset.
 

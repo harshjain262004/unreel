@@ -21,6 +21,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import app.unreel.BuildConfig
 import app.unreel.detect.Inspector
 import app.unreel.detect.InspectorEntry
 import java.text.SimpleDateFormat
@@ -31,6 +32,7 @@ import java.util.Locale
 fun InspectorScreen(onBack: () -> Unit) {
     val enabled by Inspector.enabled.collectAsState()
     val entries by Inspector.entries.collectAsState()
+    val forceBlock by Inspector.forceBlock.collectAsState()
 
     Scaffold { padding ->
         Column(Modifier.fillMaxSize().padding(padding).padding(16.dp)) {
@@ -42,6 +44,12 @@ fun InspectorScreen(onBack: () -> Unit) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text("Record Instagram events", Modifier.weight(1f))
                 Switch(checked = enabled, onCheckedChange = { Inspector.enabled.value = it })
+            }
+            if (BuildConfig.DEBUG) {
+                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Test blocking (debug only): treat budget as used up", Modifier.weight(1f))
+                    Switch(checked = forceBlock, onCheckedChange = { Inspector.forceBlock.value = it })
+                }
             }
             Text(
                 "Turn this on, scroll a few reels, then come back. Rows marked COUNTED were counted as reels. " +

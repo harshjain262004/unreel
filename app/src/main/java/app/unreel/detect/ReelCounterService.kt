@@ -1,34 +1,69 @@
 package app.unreel.detect
 
 import android.accessibilityservice.AccessibilityService
+import android.content.Intent
+import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
+import android.view.accessibility.AccessibilityNodeInfo
 import app.unreel.UnreelApp
+import app.unreel.data.DailyUsage
 import app.unreel.data.Day
 import app.unreel.data.ReelView
+import app.unreel.protect.ScreenGuard
+import app.unreel.ui.BlockActivity
+import app.unreel.usage.UsageTime
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class ReelCounterService : AccessibilityService() {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val app get() = application as UnreelApp
     private var rules: Map<String, DetectionRules> = emptyMap()
     private val seenPositions = mutableSetOf<Int>()
 
+    private var budgetDay = -1L
+    private var used = 0
+    private var limit: Int? = null
+    private var lastBlockAt = 0L
+    private var lastGuardCheckAt = 0L
+    private var launcherPackage: String? = null
+
     override fun onServiceConnected() {
         rules = DetectionRules.loadAll(assets)
+        launcherPackage = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
+            ?.activityInfo?.packageName
+        refreshBudget()
+        scope.launch {
+            while (isActive) {
+                snapshotUsage()
+                delay(USAGE_SNAPSHOT_MS)
+            }
+        }
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
+        if (pkg == packageName) return
+        if (isGuarded(pkg)) {
+            guard(event)
+            return
+        }
         val appRules = rules[pkg] ?: return
+        if (Day.today() != budgetDay) refreshBudget()
 
         when (event.eventType) {
             AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED -> {
                 seenPositions.clear()
                 Inspector.record(entryFor(event, null, null, counted = false))
             }
+            AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED ->
+                if (isOverBudget() && isPager(event, appRules)) block()
             AccessibilityEvent.TYPE_VIEW_SCROLLED -> onScrolled(event, pkg, appRules)
         }
     }
@@ -46,16 +81,110 @@ class ReelCounterService : AccessibilityService() {
             seenPositions.isEmpty() -> event.fromIndex
             else -> null
         }
-        val counted = position != null && seenPositions.add(position)
-        if (counted) saveView(pkg)
+        val isNew = position != null && position !in seenPositions
+        val counted = isNew && !isOverBudget()
+        when {
+            counted -> {
+                seenPositions.add(position!!)
+                saveView(pkg)
+            }
+            isPager && isOverBudget() -> block()
+        }
 
         Inspector.record(entryFor(event, viewId, parentViewId, counted))
     }
 
+    private fun isPager(event: AccessibilityEvent, appRules: DetectionRules): Boolean {
+        val source = event.source ?: return false
+        return source.viewIdResourceName in appRules.pagerViewIds ||
+            source.parent?.viewIdResourceName in appRules.pagerViewIds
+    }
+
+    private fun isGuarded(pkg: String) =
+        pkg == SETTINGS_PACKAGE || pkg == launcherPackage || "packageinstaller" in pkg
+
+    private fun guard(event: AccessibilityEvent) {
+        if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
+            event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
+        ) return
+        if (app.protection.state.value.isUnlocked(System.currentTimeMillis())) return
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastGuardCheckAt < GUARD_THROTTLE_MS) return
+        lastGuardCheckAt = now
+
+        val root = rootInActiveWindow ?: return
+        if (ScreenGuard.classify(visibleTexts(root)) == null) return
+        lastBlockAt = now
+        performGlobalAction(GLOBAL_ACTION_HOME)
+        // The home transition would cover the notice if it opened immediately.
+        scope.launch {
+            delay(HOME_SETTLE_MS)
+            startActivity(
+                Intent(this@ReelCounterService, BlockActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                    .putExtra(BlockActivity.EXTRA_MODE, BlockActivity.MODE_PROTECTED)
+            )
+        }
+    }
+
+    private fun visibleTexts(root: AccessibilityNodeInfo): List<String> {
+        val texts = mutableListOf<String>()
+        val queue = ArrayDeque(listOf(root))
+        var visited = 0
+        while (queue.isNotEmpty() && visited < MAX_GUARD_NODES) {
+            val node = queue.removeFirst()
+            visited++
+            node.text?.let { texts += it.toString() }
+            node.contentDescription?.let { texts += it.toString() }
+            for (i in 0 until node.childCount) node.getChild(i)?.let(queue::addLast)
+        }
+        return texts
+    }
+
+    private fun isOverBudget() = Inspector.forceBlock.value || limit?.let { used >= it } == true
+
+    private fun block() {
+        val now = SystemClock.elapsedRealtime()
+        if (now - lastBlockAt < BLOCK_THROTTLE_MS) return
+        lastBlockAt = now
+        seenPositions.clear()
+        performGlobalAction(GLOBAL_ACTION_BACK)
+        startActivity(
+            Intent(this, BlockActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                .putExtra(BlockActivity.EXTRA_USED, used)
+                .putExtra(BlockActivity.EXTRA_LIMIT, limit ?: used)
+        )
+    }
+
+    private fun refreshBudget() {
+        val today = Day.today()
+        budgetDay = today
+        scope.launch {
+            val status = app.plan.status(today)
+            used = app.db.reels().countOn(today)
+            limit = status.budget
+        }
+    }
+
     private fun saveView(pkg: String) {
+        used++
         val now = System.currentTimeMillis()
-        val dao = (application as UnreelApp).db.reels()
-        scope.launch { dao.insert(ReelView(day = Day.keyOf(now), timestamp = now, packageName = pkg)) }
+        scope.launch { app.db.reels().insert(ReelView(day = Day.keyOf(now), timestamp = now, packageName = pkg)) }
+    }
+
+    private suspend fun snapshotUsage() {
+        if (!UsageTime.hasUsageAccess(this)) return
+        val now = System.currentTimeMillis()
+        val today = Day.today()
+        val rows = withContext(Dispatchers.IO) {
+            (today - 1..today).flatMap { day ->
+                val end = minOf(Day.startMillis(day + 1), now)
+                UsageTime.foregroundMillis(this@ReelCounterService, UsageTime.FEED_APPS.keys, Day.startMillis(day), end)
+                    .map { (pkg, millis) -> DailyUsage(day, pkg, millis) }
+            }
+        }
+        app.db.usage().upsert(rows)
     }
 
     private fun entryFor(event: AccessibilityEvent, viewId: String?, parentViewId: String?, counted: Boolean) =
@@ -76,5 +205,14 @@ class ReelCounterService : AccessibilityService() {
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
+    }
+
+    private companion object {
+        const val BLOCK_THROTTLE_MS = 1_500L
+        const val GUARD_THROTTLE_MS = 400L
+        const val HOME_SETTLE_MS = 500L
+        const val MAX_GUARD_NODES = 500
+        const val SETTINGS_PACKAGE = "com.android.settings"
+        const val USAGE_SNAPSHOT_MS = 15 * 60_000L
     }
 }

@@ -2,6 +2,9 @@ package app.unreel.ui
 
 import android.content.Intent
 import android.provider.Settings
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -13,49 +16,53 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.unreel.data.Day
 import app.unreel.data.ReelDao
 import app.unreel.detect.ReelCounterService
+import app.unreel.plan.Plan
+import app.unreel.plan.PlanRepository
+import app.unreel.plan.PlanStatus
+import app.unreel.protect.Protection
 import app.unreel.usage.UsageTime
 import kotlinx.coroutines.delay
 import java.time.LocalDate
+import java.time.format.DateTimeFormatter
 import java.time.format.TextStyle
 import java.util.Locale
 
 private const val HISTORY_DAYS = 14
 private const val USAGE_REFRESH_MS = 30_000L
-
-private val trackedApps = linkedMapOf(
-    "com.instagram.android" to "Instagram",
-    "com.reddit.frontpage" to "Reddit",
-    "com.google.android.youtube" to "YouTube",
-    "com.linkedin.android" to "LinkedIn",
-)
+private const val FILL_MS = 700
 
 @Composable
-fun TodayScreen(dao: ReelDao, onOpenInspector: () -> Unit) {
+fun TodayScreen(dao: ReelDao, plan: PlanRepository, protection: Protection, onOpenInspector: () -> Unit) {
     val context = LocalContext.current
     var resumeTick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -65,6 +72,7 @@ fun TodayScreen(dao: ReelDao, onOpenInspector: () -> Unit) {
 
     val today = remember(resumeTick) { Day.today() }
     val reelsToday by remember(today) { dao.countFor(today) }.collectAsState(initial = 0)
+    val status by remember(today) { plan.statusFlow(today) }.collectAsState(initial = null)
     val history by remember(today) { dao.dailyCounts(today - HISTORY_DAYS + 1) }.collectAsState(initial = emptyList())
 
     val serviceOn = remember(resumeTick) { UsageTime.isServiceEnabled(context, ReelCounterService::class.java) }
@@ -73,92 +81,299 @@ fun TodayScreen(dao: ReelDao, onOpenInspector: () -> Unit) {
     var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     LaunchedEffect(today, usageOn) {
         while (usageOn) {
-            usage = UsageTime.foregroundMillis(context, trackedApps.keys, Day.startMillis(today), System.currentTimeMillis())
+            usage = UsageTime.foregroundMillis(context, UsageTime.FEED_APPS.keys, Day.startMillis(today), System.currentTimeMillis())
             delay(USAGE_REFRESH_MS)
         }
     }
 
-    Scaffold { padding ->
+    Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(
-            Modifier.fillMaxSize().padding(padding).padding(20.dp).verticalScroll(rememberScrollState()),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
+            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState())
+                .padding(horizontal = 24.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(36.dp),
         ) {
-            if (!serviceOn) {
-                SetupCard(
-                    title = "Turn on reel counting",
-                    body = "Enable Unreel under Accessibility. It only watches Instagram and never sends anything off this phone.",
-                    action = "Open Accessibility settings",
-                ) { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            }
-            if (!usageOn) {
-                SetupCard(
-                    title = "Allow usage access",
-                    body = "Needed to show how many minutes you spend in each app.",
-                    action = "Open usage access settings",
-                ) { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) }
+            Header(today)
+
+            if (!serviceOn || !usageOn) {
+                Setup(
+                    serviceOn = serviceOn,
+                    usageOn = usageOn,
+                    openAccessibility = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
+                    openUsage = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
+                )
             }
 
-            Text("Reels today", style = MaterialTheme.typography.titleMedium)
-            Text("$reelsToday", style = MaterialTheme.typography.displayLarge)
+            status?.let { Hero(it, reelsToday, today) }
 
-            if (usageOn) {
-                Card(Modifier.fillMaxWidth()) {
-                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Time today", style = MaterialTheme.typography.titleMedium)
-                        trackedApps.forEach { (pkg, label) ->
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                                Text(label)
-                                Text("${(usage[pkg] ?: 0L) / 60_000} min")
-                            }
-                        }
-                    }
-                }
-            }
+            if (usageOn) TimeToday(usage)
 
-            Text("Last $HISTORY_DAYS days", style = MaterialTheme.typography.titleMedium)
-            HistoryBars(today, history.associate { it.day to it.count })
+            History(today, history.associate { it.day to it.count })
 
-            TextButton(onClick = onOpenInspector) { Text("Detection inspector") }
-        }
-    }
-}
+            ProtectionSection(protection)
 
-@Composable
-private fun SetupCard(title: String, body: String, action: String, onClick: () -> Unit) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(title, style = MaterialTheme.typography.titleMedium)
-            Text(body, style = MaterialTheme.typography.bodyMedium)
-            OutlinedButton(onClick = onClick) { Text(action) }
-        }
-    }
-}
-
-@Composable
-private fun HistoryBars(today: Long, counts: Map<Long, Int>) {
-    val days = (today - HISTORY_DAYS + 1..today).toList()
-    val max = (counts.values.maxOrNull() ?: 0).coerceAtLeast(1)
-    Row(
-        Modifier.fillMaxWidth().height(140.dp),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        days.forEach { day ->
-            val count = counts[day] ?: 0
-            Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                Text("$count", style = MaterialTheme.typography.labelSmall)
-                Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                    Box(
-                        Modifier.fillMaxWidth().fillMaxHeight(count / max.toFloat())
-                            .background(MaterialTheme.colorScheme.primary, RoundedCornerShape(4.dp))
-                    )
-                }
-                Spacer(Modifier.height(4.dp))
+            Pressable(onClick = onOpenInspector, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Text(
-                    LocalDate.ofEpochDay(day).dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
-                    style = MaterialTheme.typography.labelSmall,
+                    "Detection inspector",
+                    Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
         }
     }
+}
+
+@Composable
+private fun Header(today: Long) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text("Unreel", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
+        Text(
+            LocalDate.ofEpochDay(today).format(DateTimeFormatter.ofPattern("EEE, d MMM", Locale.getDefault())),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+    }
+}
+
+@Composable
+private fun Hero(status: PlanStatus, reelsToday: Int, today: Long) {
+    val budget = status.budget
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(240.dp), contentAlignment = Alignment.Center) {
+            val fraction = when {
+                budget == null -> 0f
+                budget == 0 -> 1f
+                else -> (reelsToday / budget.toFloat()).coerceIn(0f, 1f)
+            }
+            Ring(fraction, showProgress = budget != null)
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text("$reelsToday", style = MaterialTheme.typography.displayLarge)
+                Text(
+                    when {
+                        budget == null -> "reels today"
+                        status.reelsOff -> "reels are off"
+                        else -> "of $budget reels"
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        Spacer(Modifier.height(20.dp))
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            when {
+                status.isBaseline -> {
+                    val limitsStart = LocalDate.ofEpochDay(today + Plan.BASELINE_DAYS - status.planDay + 1)
+                    Stat("Baseline", "Day ${status.planDay} of ${Plan.BASELINE_DAYS}", Modifier.weight(1f))
+                    Stat("Limits start", limitsStart.dayOfWeek.getDisplayName(TextStyle.FULL, Locale.getDefault()), Modifier.weight(1f))
+                }
+                status.reelsOff -> {
+                    Stat("Plan", "Day ${status.planDay}", Modifier.weight(1f))
+                    Stat("Reels", "Off for good", Modifier.weight(1f))
+                }
+                else -> {
+                    Stat("Plan", "Day ${status.planDay} of ${Plan.REELS_OFF_DAY}", Modifier.weight(1f))
+                    Stat("Tomorrow", "${Plan.budgetFor(status.planDay + 1, status.baseline ?: 0)} reels", Modifier.weight(1f))
+                }
+            }
+        }
+        if (status.heldDays > 0) {
+            Spacer(Modifier.height(12.dp))
+            Text(
+                "Schedule held ${status.heldDays} ${if (status.heldDays == 1) "day" else "days"} for going over budget",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Ring(fraction: Float, showProgress: Boolean) {
+    val track = MaterialTheme.colorScheme.surfaceContainerHigh
+    val accent = MaterialTheme.colorScheme.primary
+    val sweep by animateFloatAsState(fraction, tween(FILL_MS, easing = EaseOut), label = "ring")
+    Canvas(Modifier.fillMaxSize()) {
+        val stroke = Stroke(width = 14.dp.toPx(), cap = StrokeCap.Round)
+        val inset = stroke.width / 2
+        val arcSize = androidx.compose.ui.geometry.Size(size.width - stroke.width, size.height - stroke.width)
+        val topLeft = androidx.compose.ui.geometry.Offset(inset, inset)
+        drawArc(track, 0f, 360f, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
+        if (showProgress && sweep > 0f) {
+            drawArc(accent, -90f, 360f * sweep, useCenter = false, topLeft = topLeft, size = arcSize, style = stroke)
+        }
+    }
+}
+
+@Composable
+private fun Stat(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(16.dp)).background(MaterialTheme.colorScheme.surfaceContainer)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+    }
+}
+
+@Composable
+private fun TimeToday(usage: Map<String, Long>) {
+    val max = (usage.values.maxOrNull() ?: 0L).coerceAtLeast(1L)
+    Section("Time today", trailing = formatDuration(usage.values.sum())) {
+        Panel {
+            UsageTime.FEED_APPS.forEach { (pkg, label) ->
+                val millis = usage[pkg] ?: 0L
+                val fill by animateFloatAsState(millis / max.toFloat(), tween(FILL_MS, easing = EaseOut), label = "usage")
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth()) {
+                        Text(label, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            formatDuration(millis),
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (millis == 0L) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                        )
+                    }
+                    Box(
+                        Modifier.fillMaxWidth().height(4.dp).clip(CircleShape)
+                            .background(MaterialTheme.colorScheme.surfaceContainerHigh),
+                    ) {
+                        Box(Modifier.fillMaxWidth(fill).fillMaxHeight().clip(CircleShape).background(MaterialTheme.colorScheme.onSurface))
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun History(today: Long, counts: Map<Long, Int>) {
+    val days = (today - HISTORY_DAYS + 1..today).toList()
+    val max = (counts.values.maxOrNull() ?: 0).coerceAtLeast(1)
+    val past = counts.filterKeys { it < today }.values
+    val trailing = if (past.isEmpty()) null else "avg ${past.sum() / past.size} a day"
+
+    Section("Last $HISTORY_DAYS days", trailing = trailing) {
+        Panel {
+            Row(
+                Modifier.fillMaxWidth().height(120.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.Bottom,
+            ) {
+                days.forEach { day ->
+                    val count = counts[day] ?: 0
+                    val isToday = day == today
+                    val fill by animateFloatAsState(count / max.toFloat(), tween(FILL_MS, easing = EaseOut), label = "bar")
+                    Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
+                            Box(
+                                Modifier.fillMaxWidth()
+                                    .fillMaxHeight(fill.coerceAtLeast(0.02f))
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(
+                                        if (isToday) MaterialTheme.colorScheme.primary
+                                        else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.16f),
+                                    ),
+                            )
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            LocalDate.ofEpochDay(day).dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = if (isToday) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ProtectionSection(protection: Protection) {
+    val state by protection.state.collectAsState()
+    var now by remember { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(state) {
+        while (true) {
+            now = System.currentTimeMillis()
+            delay(USAGE_REFRESH_MS)
+        }
+    }
+
+    val (title, body) = when {
+        state.isUnlocked(now) -> "Protection is off" to "You can uninstall Unreel from Settings now."
+        state.removalRequestedAt != null ->
+            "Removal unlocks in ${formatDuration(state.remainingMillis(now))}" to "Changed your mind? Cancel any time."
+        else -> "Protection is on" to "Unreel can't be removed from this phone on impulse. Removal unlocks 24 hours after you ask."
+    }
+
+    Section("Protection") {
+        Panel {
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Text(title, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
+                Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            when {
+                state.isUnlocked(now) -> PrimaryButton("Turn protection back on", onClick = protection::cancelRemoval)
+                state.removalRequestedAt != null -> PrimaryButton("Cancel request", onClick = protection::cancelRemoval)
+                else -> SecondaryButton("Request removal", onClick = { protection.requestRemoval() })
+            }
+        }
+    }
+}
+
+@Composable
+private fun Setup(serviceOn: Boolean, usageOn: Boolean, openAccessibility: () -> Unit, openUsage: () -> Unit) {
+    Section("Finish setup") {
+        Panel {
+            SetupStep(
+                number = 1,
+                done = serviceOn,
+                title = "Turn on reel counting",
+                body = "Enable Unreel under Accessibility. It only watches Instagram and has no internet access.",
+                onClick = openAccessibility,
+            )
+            SetupStep(
+                number = 2,
+                done = usageOn,
+                title = "Allow usage access",
+                body = "Shows how long you spend in each app.",
+                onClick = openUsage,
+            )
+        }
+    }
+}
+
+@Composable
+private fun SetupStep(number: Int, done: Boolean, title: String, body: String, onClick: () -> Unit) {
+    Pressable(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
+            Box(
+                Modifier.size(28.dp).clip(CircleShape)
+                    .background(if (done) MaterialTheme.colorScheme.surfaceContainerHigh else MaterialTheme.colorScheme.primary),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    if (done) "✓" else "$number",
+                    style = MaterialTheme.typography.labelLarge,
+                    color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onPrimary,
+                )
+            }
+            Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    title,
+                    style = MaterialTheme.typography.bodyLarge,
+                    fontWeight = FontWeight.Medium,
+                    color = if (done) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+                )
+                if (!done) Text(body, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+private fun formatDuration(millis: Long): String {
+    val minutes = millis / 60_000
+    return if (minutes < 60) "${minutes}m" else "${minutes / 60}h ${minutes % 60}m"
 }

@@ -11,6 +11,13 @@ import android.os.Process
 import android.provider.Settings
 
 object UsageTime {
+    val FEED_APPS = linkedMapOf(
+        "com.instagram.android" to "Instagram",
+        "com.reddit.frontpage" to "Reddit",
+        "com.google.android.youtube" to "YouTube",
+        "com.linkedin.android" to "LinkedIn",
+    )
+
     fun foregroundMillis(context: Context, packages: Set<String>, from: Long, to: Long): Map<String, Long> {
         val manager = context.getSystemService(UsageStatsManager::class.java)
         val events = manager.queryEvents(from, to)
