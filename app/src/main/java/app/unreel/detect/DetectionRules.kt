@@ -9,6 +9,8 @@ data class DetectionRules(
     val pagerViewIds: Set<String>,
     val reelsTabViewIds: Set<String>,
     val reelsTabDescriptions: Set<String>,
+    val feedListViewIds: Set<String>,
+    val feedReelViewIds: Set<String>,
 ) {
     companion object {
         private const val DIR = "rules"
@@ -21,6 +23,8 @@ data class DetectionRules(
                     pagerViewIds = json.strings("pagerViewIds"),
                     reelsTabViewIds = json.strings("reelsTabViewIds"),
                     reelsTabDescriptions = json.strings("reelsTabDescriptions"),
+                    feedListViewIds = json.strings("feedListViewIds"),
+                    feedReelViewIds = json.strings("feedReelViewIds"),
                 )
             }.associateBy { it.packageName }
 

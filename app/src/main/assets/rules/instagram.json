@@ -10,5 +10,11 @@
   ],
   "reelsTabDescriptions": [
     "Reels"
+  ],
+  "feedListViewIds": [
+    "android:id/list"
+  ],
+  "feedReelViewIds": [
+    "com.instagram.android:id/video_container"
   ]
 }
