@@ -19,6 +19,7 @@ class ReelOverlays(private val service: AccessibilityService) {
     private var blockView: View? = null
     private var tabView: View? = null
     private var tabBounds: Rect? = null
+    private val banners = mutableListOf<TextView>()
 
     private val dark get() =
         service.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -54,19 +55,42 @@ class ReelOverlays(private val service: AccessibilityService) {
         tabBounds = null
     }
 
+    fun showBanners(rects: List<Rect>, label: String) {
+        while (banners.size > rects.size) windowManager.removeView(banners.removeAt(banners.lastIndex))
+        rects.forEachIndexed { i, rect ->
+            val params = params(rect.width(), rect.height(), touchable = false).apply { x = rect.left; y = rect.top }
+            val banner = banners.getOrNull(i)
+            if (banner == null) {
+                val view = text(label, 18f, Color.WHITE, bold = true).apply {
+                    gravity = Gravity.CENTER
+                    setBackgroundColor(Color.BLACK)
+                }
+                windowManager.addView(view, params)
+                banners += view
+            } else {
+                banner.text = label
+                windowManager.updateViewLayout(banner, params)
+            }
+        }
+    }
+
+    fun hideBanners() = showBanners(emptyList(), "")
+
     fun hideAll() {
         hideBlock()
         uncoverTab()
+        hideBanners()
     }
 
-    private fun params(width: Int, height: Int) = WindowManager.LayoutParams(
+    private fun params(width: Int, height: Int, touchable: Boolean = true) = WindowManager.LayoutParams(
         width,
         height,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         // Not focusable, so Back always reaches Instagram and never dismisses the overlay by accident.
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
             WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or
+            (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.TOP or Gravity.START

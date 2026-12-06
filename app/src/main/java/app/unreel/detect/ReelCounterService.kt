@@ -1,14 +1,11 @@
 package app.unreel.detect
 
 import android.accessibilityservice.AccessibilityService
-import android.accessibilityservice.GestureDescription
 import android.content.Intent
-import android.graphics.Path
 import android.graphics.Rect
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.Toast
 import app.unreel.UnreelApp
 import app.unreel.data.DailyUsage
 import app.unreel.data.Day
@@ -43,11 +40,13 @@ class ReelCounterService : AccessibilityService() {
     private var feedJob: Job? = null
     private val feedTracker = FeedReelTracker()
     private lateinit var overlays: ReelOverlays
+    private lateinit var mute: MediaMute
     private var launcherPackage: String? = null
 
     override fun onServiceConnected() {
         rules = DetectionRules.loadAll(assets)
         overlays = ReelOverlays(this)
+        mute = MediaMute(this)
         Inspector.logFile = java.io.File(filesDir, "inspector.log")
         launcherPackage = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
             ?.activityInfo?.packageName
@@ -112,64 +111,48 @@ class ReelCounterService : AccessibilityService() {
     }
 
     private fun onFeedScrolled(event: AccessibilityEvent, list: AccessibilityNodeInfo, pkg: String, appRules: DetectionRules) {
-        val listBounds = Rect().also(list::getBoundsInScreen)
-        val firstPosition = event.fromIndex.coerceAtLeast(0)
-        val children = (0 until list.childCount).mapNotNull { i -> list.getChild(i)?.let { i to it } }
-        val bounds = mutableMapOf<Int, Rect>()
-        val posts = children.map { (i, child) ->
-            val rect = Rect().also(child::getBoundsInScreen)
-            val position = firstPosition + i
-            bounds[position] = rect
-            val visible = Rect(rect).takeIf { it.intersect(listBounds) }?.height() ?: 0
-            FeedPost(
-                position = position,
-                isReel = appRules.feedReelViewIds.any { child.findAccessibilityNodeInfosByViewId(it).isNotEmpty() },
-                visibleFraction = if (rect.height() > 0) visible / rect.height().toFloat() else 0f,
-            )
-        }
+        val posts = feedPosts(list, event.fromIndex.coerceAtLeast(0), appRules)
+        updateBanners(posts)
+        if (isOverBudget()) return
 
-        val focused = FeedReels.focusedReel(posts)
+        val focused = FeedReels.focusedReel(posts.map { it.first })
         if (focused == feedFocus) return
         feedFocus = focused
         feedJob?.cancel()
         if (focused == null) return
-        val reelBounds = bounds.getValue(focused)
         feedJob = scope.launch {
-            delay(if (isOverBudget()) FEED_SKIP_DELAY_MS else FEED_COUNT_DWELL_MS)
-            if (isOverBudget()) {
-                feedFocus = null
-                skipFeedReel(reelBounds, listBounds)
-            } else if (feedTracker.shouldCount(focused)) {
-                saveView(pkg)
-            }
+            delay(FEED_COUNT_DWELL_MS)
+            if (!isOverBudget() && feedTracker.shouldCount(focused)) saveView(pkg)
         }
     }
 
-    private fun skipFeedReel(reel: Rect, list: Rect) {
-        val x = list.exactCenterX()
-        val startY = list.bottom - list.height() * SWIPE_START_INSET
-        val endY = maxOf(list.top + SWIPE_EDGE_PX, startY - (reel.bottom - list.top))
-        val swipe = GestureDescription.StrokeDescription(
-            Path().apply { moveTo(x, startY); lineTo(x, endY) }, 0, SWIPE_MS, true,
-        )
-        // Holding still at the end releases with no velocity, so the feed stops instead of flinging past other posts.
-        val hold = swipe.continueStroke(Path().apply { moveTo(x, endY) }, 0, SWIPE_HOLD_MS, false)
-        dispatchGesture(
-            GestureDescription.Builder().addStroke(swipe).build(),
-            object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) {
-                    dispatchGesture(GestureDescription.Builder().addStroke(hold).build(), null, null)
-                }
-            },
-            null,
-        )
-        Toast.makeText(this, "Reel skipped", Toast.LENGTH_SHORT).show()
+    private fun feedPosts(list: AccessibilityNodeInfo, firstPosition: Int, appRules: DetectionRules): List<Pair<FeedPost, Rect>> {
+        val listBounds = Rect().also(list::getBoundsInScreen)
+        return (0 until list.childCount).mapNotNull { i ->
+            val child = list.getChild(i) ?: return@mapNotNull null
+            val rect = Rect().also(child::getBoundsInScreen)
+            val visible = Rect(rect).takeIf { it.intersect(listBounds) } ?: Rect()
+            val post = FeedPost(
+                position = firstPosition + i,
+                isReel = appRules.feedReelViewIds.any { child.findAccessibilityNodeInfosByViewId(it).isNotEmpty() },
+                visibleFraction = if (rect.height() > 0) visible.height() / rect.height().toFloat() else 0f,
+            )
+            post to visible
+        }
+    }
+
+    private fun updateBanners(posts: List<Pair<FeedPost, Rect>>) {
+        val reels = if (isOverBudget()) posts.filter { (post, rect) -> post.isReel && !rect.isEmpty }.map { it.second } else emptyList()
+        overlays.showBanners(reels, if (limit == 0) "Reels are off" else "Blocked for today")
+        if (reels.isEmpty()) mute.release() else mute.hold()
     }
 
     private fun resetFeed() {
         feedJob?.cancel()
         feedFocus = null
         feedTracker.reset()
+        overlays.hideBanners()
+        mute.release()
     }
 
     private fun inspectFeed(list: AccessibilityNodeInfo) {
@@ -262,8 +245,14 @@ class ReelCounterService : AccessibilityService() {
         val appRules = root?.packageName?.toString()?.let(rules::get)
         if (appRules == null || !isOverBudget()) {
             overlays.uncoverTab()
+            overlays.hideBanners()
+            mute.release()
             return
         }
+        val feed = appRules.feedListViewIds.firstNotNullOfOrNull { id ->
+            root.findAccessibilityNodeInfosByViewId(id).firstOrNull { it.isVisibleToUser }
+        }
+        updateBanners(feed?.let { feedPosts(it, 0, appRules) }.orEmpty())
 
         val screen = Rect().also(root::getBoundsInScreen)
         val viewerOpen = appRules.pagerViewIds.any { id ->
@@ -371,6 +360,7 @@ class ReelCounterService : AccessibilityService() {
 
     override fun onDestroy() {
         if (::overlays.isInitialized) overlays.hideAll()
+        if (::mute.isInitialized) mute.release()
         scope.cancel()
         super.onDestroy()
     }
@@ -380,11 +370,6 @@ class ReelCounterService : AccessibilityService() {
         const val REEL_CHECK_DELAY_MS = 150L
         const val FEED_INSPECT_THROTTLE_MS = 1_000L
         const val FEED_COUNT_DWELL_MS = 2_000L
-        const val FEED_SKIP_DELAY_MS = 600L
-        const val SWIPE_MS = 450L
-        const val SWIPE_HOLD_MS = 120L
-        const val SWIPE_START_INSET = 0.1f
-        const val SWIPE_EDGE_PX = 10f
         const val SYSTEM_UI_PACKAGE = "com.android.systemui"
         const val FEED_NODES_PER_POST = 80
         val INSPECT_ID_HINTS = listOf("clips", "reel", "tab", "viewer", "pager")
