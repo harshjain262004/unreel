@@ -38,6 +38,7 @@ class ReelCounterService : AccessibilityService() {
     private var lastFeedInspectAt = 0L
     private var feedFocus: Int? = null
     private var feedJob: Job? = null
+    private var exitWatch: Job? = null
     private val feedTracker = FeedReelTracker()
     private lateinit var overlays: ReelOverlays
     private lateinit var mute: MediaMute
@@ -50,6 +51,7 @@ class ReelCounterService : AccessibilityService() {
         Inspector.logFile = java.io.File(filesDir, "inspector.log")
         launcherPackage = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
             ?.activityInfo?.packageName
+        restrictToWatchedApps()
         refreshBudget()
         scope.launch {
             while (isActive) {
@@ -144,7 +146,10 @@ class ReelCounterService : AccessibilityService() {
     private fun updateBanners(posts: List<Pair<FeedPost, Rect>>) {
         val reels = if (isOverBudget()) posts.filter { (post, rect) -> post.isReel && !rect.isEmpty }.map { it.second } else emptyList()
         overlays.showBanners(reels, if (limit == 0) "Reels are off" else "Blocked for today")
-        if (reels.isEmpty()) mute.release() else mute.hold()
+        if (reels.isEmpty()) mute.release() else {
+            mute.hold()
+            watchForExit()
+        }
     }
 
     private fun resetFeed() {
@@ -190,6 +195,28 @@ class ReelCounterService : AccessibilityService() {
                 counted = false,
             )
         )
+    }
+
+    // Payment apps refuse to run while an accessibility service can read every app, so stay scoped.
+    private fun restrictToWatchedApps() {
+        serviceInfo = serviceInfo.apply {
+            packageNames = (rules.keys + GUARDED_PACKAGES + listOfNotNull(launcherPackage)).distinct().toTypedArray()
+        }
+    }
+
+    // Unreel no longer hears from other apps, so check directly whether Instagram is still in front.
+    private fun watchForExit() {
+        if (exitWatch?.isActive == true) return
+        exitWatch = scope.launch {
+            while (isActive) {
+                delay(EXIT_CHECK_MS)
+                if (rootInActiveWindow?.packageName?.toString() !in rules) {
+                    resetFeed()
+                    overlays.hideAll()
+                    break
+                }
+            }
+        }
     }
 
     private fun isGuarded(pkg: String) =
@@ -272,6 +299,7 @@ class ReelCounterService : AccessibilityService() {
 
         val tab = reelsTabBounds(root, appRules)
         if (tab != null) overlays.coverTab(tab) else overlays.uncoverTab()
+        watchForExit()
     }
 
     private fun reelsTabBounds(root: AccessibilityNodeInfo, appRules: DetectionRules): Rect? {
@@ -377,6 +405,8 @@ class ReelCounterService : AccessibilityService() {
         const val HOME_SETTLE_MS = 500L
         const val MAX_GUARD_NODES = 500
         const val SETTINGS_PACKAGE = "com.android.settings"
+        const val EXIT_CHECK_MS = 1_000L
+        val GUARDED_PACKAGES = listOf(SETTINGS_PACKAGE, "com.google.android.packageinstaller", "com.android.packageinstaller")
         const val USAGE_SNAPSHOT_MS = 15 * 60_000L
     }
 }
