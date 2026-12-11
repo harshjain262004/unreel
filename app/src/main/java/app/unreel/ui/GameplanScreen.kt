@@ -45,6 +45,7 @@ private val rules = listOf(
     "Going over budget holds the schedule: tomorrow keeps today's budget. Progress is never reset.",
     "A reel in your feed counts after about 2 seconds on screen.",
     "Once the budget is used, reels are blocked, feed reels are covered and muted, and the Reels tab is hidden.",
+    "Payment apps pause Unreel while they are open, and it switches back on as soon as you leave them.",
     "Unreel can only be removed from a computer.",
 )
 

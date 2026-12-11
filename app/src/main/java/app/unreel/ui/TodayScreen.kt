@@ -48,6 +48,7 @@ import app.unreel.BuildConfig
 import app.unreel.data.Day
 import app.unreel.data.ReelDao
 import app.unreel.detect.ReelCounterService
+import app.unreel.pay.AccessibilitySwitch
 import app.unreel.plan.Plan
 import app.unreel.plan.PlanRepository
 import app.unreel.plan.PlanStatus
@@ -79,6 +80,7 @@ fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenGameplan: () -> Unit, 
 
     val serviceOn = remember(resumeTick) { UsageTime.isServiceEnabled(context, ReelCounterService::class.java) }
     val usageOn = remember(resumeTick) { UsageTime.hasUsageAccess(context) }
+    val paymentModeOn = remember(resumeTick) { AccessibilitySwitch.canSwitch(context) }
 
     var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     LaunchedEffect(today, usageOn) {
@@ -96,10 +98,11 @@ fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenGameplan: () -> Unit, 
         ) {
             Header(today)
 
-            if (!serviceOn || !usageOn) {
+            if (!serviceOn || !usageOn || !paymentModeOn) {
                 Setup(
                     serviceOn = serviceOn,
                     usageOn = usageOn,
+                    paymentModeOn = paymentModeOn,
                     openAccessibility = { context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) },
                     openUsage = { context.startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS)) },
                 )
@@ -306,7 +309,7 @@ private fun barColor(count: Int, budget: Int?, isToday: Boolean): Color = when {
 }
 
 @Composable
-private fun Setup(serviceOn: Boolean, usageOn: Boolean, openAccessibility: () -> Unit, openUsage: () -> Unit) {
+private fun Setup(serviceOn: Boolean, usageOn: Boolean, paymentModeOn: Boolean, openAccessibility: () -> Unit, openUsage: () -> Unit) {
     Section("Finish setup") {
         Panel {
             SetupStep(
@@ -322,6 +325,13 @@ private fun Setup(serviceOn: Boolean, usageOn: Boolean, openAccessibility: () ->
                 title = "Allow usage access",
                 body = "Shows how long you spend in each app.",
                 onClick = openUsage,
+            )
+            SetupStep(
+                number = 3,
+                done = paymentModeOn,
+                title = "Enable payment mode",
+                body = "UPI apps refuse to work while Unreel is on. Connect to a computer and run make grant so Unreel can step aside while you pay.",
+                onClick = {},
             )
         }
     }

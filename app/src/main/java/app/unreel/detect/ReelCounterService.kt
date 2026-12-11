@@ -10,6 +10,9 @@ import app.unreel.UnreelApp
 import app.unreel.data.DailyUsage
 import app.unreel.data.Day
 import app.unreel.data.ReelView
+import app.unreel.pay.AccessibilitySwitch
+import app.unreel.pay.PaymentApps
+import app.unreel.pay.PaymentWatchService
 import app.unreel.protect.ScreenGuard
 import app.unreel.ui.BlockActivity
 import app.unreel.usage.UsageTime
@@ -39,6 +42,7 @@ class ReelCounterService : AccessibilityService() {
     private var feedFocus: Int? = null
     private var feedJob: Job? = null
     private var exitWatch: Job? = null
+    private var paymentApps: Set<String> = emptySet()
     private val feedTracker = FeedReelTracker()
     private lateinit var overlays: ReelOverlays
     private lateinit var mute: MediaMute
@@ -51,8 +55,14 @@ class ReelCounterService : AccessibilityService() {
         Inspector.logFile = java.io.File(filesDir, "inspector.log")
         launcherPackage = packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
             ?.activityInfo?.packageName
+        paymentApps = PaymentApps.installed(this)
         restrictToWatchedApps()
         refreshBudget()
+        // Coming back from payment mode can land straight on a protected screen without a fresh event.
+        scope.launch {
+            delay(RECONNECT_GUARD_DELAY_MS)
+            guardCurrentScreen()
+        }
         scope.launch {
             while (isActive) {
                 snapshotUsage()
@@ -64,6 +74,10 @@ class ReelCounterService : AccessibilityService() {
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
+        if (pkg in paymentApps && event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
+            enterPaymentMode(pkg)
+            return
+        }
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED && pkg !in rules && pkg != SYSTEM_UI_PACKAGE) {
             resetFeed()
         }
@@ -200,7 +214,8 @@ class ReelCounterService : AccessibilityService() {
     // Payment apps refuse to run while an accessibility service can read every app, so stay scoped.
     private fun restrictToWatchedApps() {
         serviceInfo = serviceInfo.apply {
-            packageNames = (rules.keys + GUARDED_PACKAGES + listOfNotNull(launcherPackage)).distinct().toTypedArray()
+            packageNames = (rules.keys + GUARDED_PACKAGES + listOfNotNull(launcherPackage) + paymentApps.takeIf { AccessibilitySwitch.canSwitch(this@ReelCounterService) }.orEmpty())
+                .distinct().toTypedArray()
         }
     }
 
@@ -222,6 +237,15 @@ class ReelCounterService : AccessibilityService() {
     private fun isGuarded(pkg: String) =
         pkg == SETTINGS_PACKAGE || pkg == launcherPackage || "packageinstaller" in pkg
 
+    // Payment apps refuse to work while any accessibility service is on, so step aside until the user leaves.
+    private fun enterPaymentMode(pkg: String) {
+        if (!AccessibilitySwitch.canSwitch(this)) return
+        overlays.hideAll()
+        mute.release()
+        PaymentWatchService.start(this, pkg)
+        AccessibilitySwitch.setEnabled(this, false)
+    }
+
     private fun guard(event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED &&
             event.eventType != AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
@@ -229,8 +253,12 @@ class ReelCounterService : AccessibilityService() {
         val now = SystemClock.elapsedRealtime()
         if (now - lastGuardCheckAt < GUARD_THROTTLE_MS) return
         lastGuardCheckAt = now
+        guardCurrentScreen()
+    }
 
+    private fun guardCurrentScreen() {
         val root = rootInActiveWindow ?: return
+        if (!isGuarded(root.packageName?.toString() ?: return)) return
         if (ScreenGuard.classify(visibleTexts(root)) == null) return
         performGlobalAction(GLOBAL_ACTION_HOME)
         // The home transition would cover the notice if it opened immediately.
@@ -406,6 +434,7 @@ class ReelCounterService : AccessibilityService() {
         const val MAX_GUARD_NODES = 500
         const val SETTINGS_PACKAGE = "com.android.settings"
         const val EXIT_CHECK_MS = 1_000L
+        const val RECONNECT_GUARD_DELAY_MS = 300L
         val GUARDED_PACKAGES = listOf(SETTINGS_PACKAGE, "com.google.android.packageinstaller", "com.android.packageinstaller")
         const val USAGE_SNAPSHOT_MS = 15 * 60_000L
     }

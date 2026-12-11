@@ -1,4 +1,4 @@
-.PHONY: install build test run uninstall logs inspector-log release install-release uninstall-release clean
+.PHONY: install build test run uninstall logs inspector-log release install-release grant uninstall-release clean
 
 install:
 	./gradlew installDebug
@@ -27,6 +27,10 @@ release:
 
 install-release: release
 	adb install -r app/build/outputs/apk/release/app-release.apk
+	$(MAKE) grant
+
+grant:
+	adb shell pm grant app.unreel android.permission.WRITE_SECURE_SETTINGS
 
 uninstall-release:
 	adb uninstall app.unreel
