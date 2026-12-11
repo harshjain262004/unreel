@@ -41,17 +41,6 @@ object UsageTime {
         return totals
     }
 
-    fun opens(context: Context, packages: Set<String>, from: Long, to: Long): Map<String, Int> {
-        val events = context.getSystemService(UsageStatsManager::class.java).queryEvents(from, to)
-        val event = UsageEvents.Event()
-        val resumed = mutableListOf<String>()
-        while (events.hasNextEvent()) {
-            events.getNextEvent(event)
-            if (event.eventType == UsageEvents.Event.ACTIVITY_RESUMED) resumed += event.packageName
-        }
-        return Opens.count(resumed, packages, setOf(context.packageName))
-    }
-
     fun hasUsageAccess(context: Context): Boolean {
         val appOps = context.getSystemService(AppOpsManager::class.java)
         val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

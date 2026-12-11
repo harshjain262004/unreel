@@ -82,11 +82,9 @@ class AppWatchService : Service() {
                 val now = System.currentTimeMillis()
                 val today = Day.today()
                 val rows = (today - 1..today).flatMap { day ->
-                    val start = Day.startMillis(day)
                     val end = minOf(Day.startMillis(day + 1), now)
-                    val opens = UsageTime.opens(this, UsageTime.FEED_APPS.keys, start, end)
-                    UsageTime.foregroundMillis(this, UsageTime.FEED_APPS.keys, start, end)
-                        .map { (pkg, millis) -> DailyUsage(day, pkg, millis, opens[pkg] ?: 0) }
+                    UsageTime.foregroundMillis(this, UsageTime.FEED_APPS.keys, Day.startMillis(day), end)
+                        .map { (pkg, millis) -> DailyUsage(day, pkg, millis) }
                 }
                 db.usage().upsert(rows)
             }

@@ -7,7 +7,7 @@ import androidx.room.RoomDatabase
 import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 
-@Database(entities = [ReelView::class, DailyUsage::class], version = 3, exportSchema = false)
+@Database(entities = [ReelView::class, DailyUsage::class], version = 4, exportSchema = false)
 abstract class UnreelDatabase : RoomDatabase() {
     abstract fun reels(): ReelDao
     abstract fun usage(): UsageDao
@@ -28,9 +28,21 @@ abstract class UnreelDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_3_4 = object : Migration(3, 4) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE daily_usage_new (day INTEGER NOT NULL, packageName TEXT NOT NULL, " +
+                        "millis INTEGER NOT NULL, PRIMARY KEY(day, packageName))"
+                )
+                db.execSQL("INSERT INTO daily_usage_new SELECT day, packageName, millis FROM daily_usage")
+                db.execSQL("DROP TABLE daily_usage")
+                db.execSQL("ALTER TABLE daily_usage_new RENAME TO daily_usage")
+            }
+        }
+
         fun create(context: Context): UnreelDatabase =
             Room.databaseBuilder(context, UnreelDatabase::class.java, "unreel.db")
-                .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+                .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
                 .build()
     }
 }
