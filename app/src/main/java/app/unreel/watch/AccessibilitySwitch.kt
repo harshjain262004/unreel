@@ -1,4 +1,4 @@
-package app.unreel.pay
+package app.unreel.watch
 
 import android.Manifest
 import android.content.ComponentName

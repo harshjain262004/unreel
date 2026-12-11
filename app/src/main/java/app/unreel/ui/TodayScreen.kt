@@ -48,7 +48,7 @@ import app.unreel.BuildConfig
 import app.unreel.data.Day
 import app.unreel.data.ReelDao
 import app.unreel.detect.ReelCounterService
-import app.unreel.pay.AccessibilitySwitch
+import app.unreel.watch.AccessibilitySwitch
 import app.unreel.plan.Plan
 import app.unreel.plan.PlanRepository
 import app.unreel.plan.PlanStatus
@@ -78,9 +78,9 @@ fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenGameplan: () -> Unit, 
     val schedule by remember(today) { plan.scheduleFlow(today) }.collectAsState(initial = emptyList())
     val history by remember(today) { dao.dailyCounts(today - HISTORY_DAYS + 1) }.collectAsState(initial = emptyList())
 
-    val serviceOn = remember(resumeTick) { UsageTime.isServiceEnabled(context, ReelCounterService::class.java) }
-    val usageOn = remember(resumeTick) { UsageTime.hasUsageAccess(context) }
     val paymentModeOn = remember(resumeTick) { AccessibilitySwitch.canSwitch(context) }
+    val serviceOn = remember(resumeTick) { paymentModeOn || UsageTime.isServiceEnabled(context, ReelCounterService::class.java) }
+    val usageOn = remember(resumeTick) { UsageTime.hasUsageAccess(context) }
 
     var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
     LaunchedEffect(today, usageOn) {
@@ -330,7 +330,7 @@ private fun Setup(serviceOn: Boolean, usageOn: Boolean, paymentModeOn: Boolean, 
                 number = 3,
                 done = paymentModeOn,
                 title = "Enable payment mode",
-                body = "UPI apps refuse to work while Unreel is on. Connect to a computer and run make grant so Unreel can step aside while you pay.",
+                body = "Payment apps refuse to work while Unreel is on. Connect to a computer and run make grant so Unreel only switches on inside Instagram and Settings.",
                 onClick = {},
             )
         }

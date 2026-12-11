@@ -10,12 +10,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import app.unreel.UnreelApp
+import app.unreel.watch.AppWatchService
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as UnreelApp
+        AppWatchService.start(this)
         setContent {
             UnreelTheme {
                 var screen by rememberSaveable { mutableStateOf(Screen.TODAY) }
