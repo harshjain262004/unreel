@@ -25,6 +25,7 @@ class MainActivity : ComponentActivity() {
                 when (screen) {
                     Screen.TODAY -> TodayScreen(
                         dao = app.db.reels(),
+                        usageDao = app.db.usage(),
                         plan = app.plan,
                         onOpenGameplan = { screen = Screen.GAMEPLAN },
                         onOpenInspector = { screen = Screen.INSPECTOR },

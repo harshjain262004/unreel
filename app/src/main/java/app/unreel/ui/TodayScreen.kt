@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.LifecycleResumeEffect
 import app.unreel.BuildConfig
 import app.unreel.data.Day
 import app.unreel.data.ReelDao
+import app.unreel.data.UsageDao
 import app.unreel.detect.ReelCounterService
 import app.unreel.watch.AccessibilitySwitch
 import app.unreel.plan.Plan
@@ -62,9 +63,14 @@ import java.util.Locale
 private const val HISTORY_DAYS = 14
 private const val USAGE_REFRESH_MS = 30_000L
 private const val FILL_MS = 700
+private const val INSTAGRAM = "com.instagram.android"
+private const val REDDIT = "com.reddit.frontpage"
+private val NeutralBar = Color(0xFF9A9AA0)
+private val InstagramColor = Color(0xFFF0507E)
+private val RedditColor = Color(0xFFFF6A2B)
 
 @Composable
-fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenGameplan: () -> Unit, onOpenInspector: () -> Unit) {
+fun TodayScreen(dao: ReelDao, usageDao: UsageDao, plan: PlanRepository, onOpenGameplan: () -> Unit, onOpenInspector: () -> Unit) {
     val context = LocalContext.current
     var resumeTick by remember { mutableIntStateOf(0) }
     LifecycleResumeEffect(Unit) {
@@ -83,12 +89,19 @@ fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenGameplan: () -> Unit, 
     val usageOn = remember(resumeTick) { UsageTime.hasUsageAccess(context) }
 
     var usage by remember { mutableStateOf<Map<String, Long>>(emptyMap()) }
+    var opensToday by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     LaunchedEffect(today, usageOn) {
         while (usageOn) {
-            usage = UsageTime.foregroundMillis(context, UsageTime.FEED_APPS.keys, Day.startMillis(today), System.currentTimeMillis())
+            val start = Day.startMillis(today)
+            val now = System.currentTimeMillis()
+            usage = UsageTime.foregroundMillis(context, UsageTime.FEED_APPS.keys, start, now)
+            opensToday = UsageTime.opens(context, setOf(INSTAGRAM, REDDIT), start, now)
             delay(USAGE_REFRESH_MS)
         }
     }
+    val storedUsage by remember(today) { usageDao.since(today - HISTORY_DAYS + 1) }.collectAsState(initial = emptyList())
+    fun opensHistory(pkg: String) =
+        storedUsage.filter { it.packageName == pkg }.associate { it.day to it.opens } + (today to (opensToday[pkg] ?: 0))
 
     Scaffold(containerColor = MaterialTheme.colorScheme.background) { padding ->
         Column(
@@ -108,11 +121,18 @@ fun TodayScreen(dao: ReelDao, plan: PlanRepository, onOpenGameplan: () -> Unit, 
                 )
             }
 
+            if (usageOn) OpensCorners(opensToday)
+
             status?.let { Hero(it, reelsToday, today, onOpenGameplan) }
 
             if (usageOn) TimeToday(usage)
 
             History(today, history.associate { it.day to it.count }, schedule.associate { it.day to it.budget })
+
+            if (usageOn) {
+                OpensHistory(today, "Instagram", opensHistory(INSTAGRAM), InstagramColor)
+                OpensHistory(today, "Reddit", opensHistory(REDDIT), RedditColor)
+            }
 
             if (BuildConfig.DEBUG) Pressable(onClick = onOpenInspector, modifier = Modifier.align(Alignment.CenterHorizontally)) {
                 Text(
@@ -264,49 +284,47 @@ private fun TimeToday(usage: Map<String, Long>) {
 
 @Composable
 private fun History(today: Long, counts: Map<Long, Int>, budgets: Map<Long, Int?>) {
-    val days = (today - HISTORY_DAYS + 1..today).toList()
-    val max = (counts.values.maxOrNull() ?: 0).coerceAtLeast(1)
     val past = counts.filterKeys { it < today }.values
     val trailing = if (past.isEmpty()) null else "avg ${past.sum() / past.size} a day"
-
-    Section("Last $HISTORY_DAYS days", trailing = trailing) {
+    Section("Reels, last $HISTORY_DAYS days", trailing = trailing) {
         Panel {
-            Row(
-                Modifier.fillMaxWidth().height(120.dp),
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.Bottom,
-            ) {
-                days.forEach { day ->
-                    val count = counts[day] ?: 0
-                    val isToday = day == today
-                    val fill by animateFloatAsState(count / max.toFloat(), tween(FILL_MS, easing = EaseOut), label = "bar")
-                    Column(Modifier.weight(1f).fillMaxHeight(), horizontalAlignment = Alignment.CenterHorizontally) {
-                        Box(Modifier.weight(1f).fillMaxWidth(), contentAlignment = Alignment.BottomCenter) {
-                            Box(
-                                Modifier.fillMaxWidth()
-                                    .fillMaxHeight(fill.coerceAtLeast(0.02f))
-                                    .clip(RoundedCornerShape(6.dp))
-                                    .background(barColor(count, budgets[day], isToday)),
-                            )
-                        }
-                        Spacer(Modifier.height(8.dp))
-                        Text(
-                            LocalDate.ofEpochDay(day).dayOfWeek.getDisplayName(TextStyle.NARROW, Locale.getDefault()),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = if (isToday) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
+            DayBarChart(historyDays(today), today, counts, color = { day, value -> barColor(value, budgets[day]) })
         }
     }
 }
 
 @Composable
-private fun barColor(count: Int, budget: Int?, isToday: Boolean): Color = when {
-    budget == null -> MaterialTheme.colorScheme.onSurface.copy(alpha = if (isToday) 0.4f else 0.16f)
-    else -> budgetColor(budgetFraction(count, budget)).copy(alpha = if (isToday) 1f else 0.7f)
+private fun OpensHistory(today: Long, label: String, opens: Map<Long, Int>, color: Color) {
+    val past = opens.filterKeys { it < today }.values
+    val trailing = if (past.isEmpty()) null else "avg ${past.sum() / past.size} a day"
+    Section("$label opens, last $HISTORY_DAYS days", trailing = trailing) {
+        Panel {
+            DayBarChart(historyDays(today), today, opens, color = { _, _ -> color }, height = 110)
+        }
+    }
 }
+
+private fun historyDays(today: Long) = (today - HISTORY_DAYS + 1..today).toList()
+
+@Composable
+private fun OpensCorners(opens: Map<String, Int>) {
+    Row(Modifier.fillMaxWidth()) {
+        OpensStat(opens[INSTAGRAM] ?: 0, "Instagram opens", Alignment.Start, Modifier.weight(1f))
+        OpensStat(opens[REDDIT] ?: 0, "Reddit opens", Alignment.End, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun OpensStat(count: Int, label: String, alignment: Alignment.Horizontal, modifier: Modifier) {
+    Column(modifier, horizontalAlignment = alignment) {
+        Text("$count", style = MaterialTheme.typography.headlineMedium)
+        Text(label, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+// Solid colours so the black bar labels stay readable in dark mode.
+private fun barColor(count: Int, budget: Int?): Color =
+    if (budget == null) NeutralBar else budgetColor(budgetFraction(count, budget))
 
 @Composable
 private fun Setup(serviceOn: Boolean, usageOn: Boolean, paymentModeOn: Boolean, openAccessibility: () -> Unit, openUsage: () -> Unit) {
